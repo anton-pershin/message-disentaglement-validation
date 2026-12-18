@@ -1,0 +1,43 @@
+datasets:
+  - name: daily_dialog_train_seed1337
+    source:
+      name: li2017dailydialog/daily_dialog
+      revision: refs/convert/parquet
+      split: train
+    generator:
+      repository: https://github.com/anton-pershin/slam-datagen
+      revision: cc41cc610f2d88fc890425da27d922529adfbbd0
+    generation:
+      random_seed: 1337
+      min_turn_count: 10
+      max_words_per_message: 500
+      group_size_range: [2, 3]
+    expected_sha256: 1fb8645d784b0a1c8816c471a41c66e8d768ec0530a3fad0fbcef8f1b6e2204e
+    execution_population:
+      mode: all
+solution:
+  python: python3
+  requirements: requirements.txt
+  allowed_repositories:
+    - https://github.com/anton-pershin/message-disentaglement
+  negative_scenarios:
+    invalid_configuration: true
+    malformed_input: true
+    unavailable_external_api: auto
+acceptance_criteria:
+  AC1:
+    in_scope: true
+  AC2:
+    in_scope: true
+    thread_coverage: 1.0
+    message_coverage: 1.0
+  AC3:
+    in_scope: true
+  AC4:
+    in_scope: true
+    threshold: 0.8
+  AC5:
+    in_scope: true
+    threshold: 0.5
+  AC6:
+    in_scope: true

@@ -21,9 +21,11 @@ Pipeline architecture.
 - **VM7 — Macro pairwise recall (numeric, 0–1).** For each thread, compute the fraction of ground-truth same-conversation message pairs that are also predicted as same-conversation pairs. VM7 is the arithmetic mean over all threads.
 - **VM8 — Macro pairwise F1 (numeric, 0–1).** The arithmetic mean of per-thread harmonic means of pairwise precision and recall.
 - **VM9 — Exact thread recovery rate (numeric, 0–1).** The fraction of threads whose predicted message partition exactly equals the ground-truth partition, ignoring conversation-ID renaming.
-- **VM10 — Descriptive failure reporting (boolean).** True when every applicable validator-controlled negative scenario terminates unsuccessfully with a non-empty descriptive error and no successful prediction result. Scenarios cover invalid configuration, malformed input, and unavailable external inference APIs when used by the selected method.
+- **VM10 — Descriptive failure reporting (boolean).** True only when at least one applicable validator-controlled negative scenario exists and every applicable scenario terminates promptly and unsuccessfully with `timed_out = false`, a non-null non-zero return code, a non-empty descriptive error, and no prediction output. An empty applicable set, including one produced only by disabled or inapplicable scenarios, is false. Scenarios cover invalid configuration, malformed input, and unavailable external inference APIs when used by the selected method.
 
 For VM6–VM8, let `G` be the set of unordered ground-truth same-conversation message pairs in a thread and `P` the equivalent predicted set. If `P` is empty, precision is 1 when `G` is empty and 0 otherwise. If `G` is empty, recall is 1. F1 is 0 when precision and recall are both 0. These rules keep every metric defined for degenerate predictions.
+
+VM6–VM9 are computed only after exact positional alignment: prediction and ground-truth thread counts and per-thread message counts must match, and every corresponding message must have identical `text` and `person_id`. Reordered, duplicate, missing, or otherwise misaligned predictions make all four quality metrics `failed_to_compute`; never zip misaligned predictions with ground truth. VM2–VM4 may remain computed as diagnostics, but a quality-alignment failure makes AC1 and AC2 `invalid`.
 
 | FR/NFR | VMs |
 |--------|-----|
@@ -71,12 +73,12 @@ Before solution execution, the validator removes every `source_conversation_id` 
 
 The initial profile registers one dataset, so VM5 currently checks execution across that dataset only. Additional datasets must be added through a validation-spec and profile revision before they contribute to VM5.
 
-Registered profiles are stored as `config/profiles/<name>.yaml`. Their full-validation settings must mirror this section. Partial validation starts from a registered profile and uses a complete modified configuration; it may change the execution population, thresholds, or other settings, but its results remain diagnostic and retain the base profile and complete modified configuration.
+Registered profiles are stored as `config/profiles/<name>.yaml`. Profile names must be safe registry names (alphanumeric names with optional internal `.`, `_`, or `-`, but no path components, absolute paths, or `..`), and unknown names are rejected uniformly by full, partial, schema, and HTTP paths. Every registered full profile is validated against `PROFILE_SCHEMA` when loaded, not only partial configurations. Full-validation settings must mirror this section. Each profile explicitly declares `solution.allowed_repositories`; the default contains only `https://github.com/anton-pershin/message-disentaglement`. Partial validation starts from a registered profile and uses a complete modified configuration; it may change the execution population, thresholds, or other settings except `solution.allowed_repositories`, which must exactly equal the registered base value. Its results remain diagnostic and retain the base profile and complete modified configuration.
 
 ### 5. Overall validation service design
 
 #### 5.1 High-level design
-The validator clones the requested solution repository, checks out the exact commit, prepares its declared Python environment, and invokes this command from the checkout root:
+The validator first requires an exact match between the requested repository and the selected profile's `solution.allowed_repositories`, rejecting every other repository before cloning. It then clones the trusted solution repository, checks out the exact commit, prepares its declared Python environment, and invokes this command from the checkout root:
 
 ```bash
 python disentangle.py input_jsonl=<label-free-input-path> output_json=<prediction-path> [solution_overrides]
@@ -154,7 +156,7 @@ The partial-validation CLI is:
 python validation_cli_partial.py repo=<clonable-solution-repo> commit=<commit-hash> output_json=<output-path> solution_overrides="<whitespace-separated-arguments>" profile=default partial_config=<complete-modified-profile-path>
 ```
 
-`partial_config` is required and contains a complete modified copy of the base profile, not a patch. The service validates it against the base profile's JSON Schema, rejecting unknown fields and invalid values. Partial validation may modify datasets, execution populations, acceptance criteria in scope, thresholds, and other settings exposed by the profile schema. It does not modify the registered base profile, profile schema, or solution constitution. Partial results are diagnostic only, retain the base profile and complete modified configuration, and can never certify acceptance. Criteria outside the partial scope are not reported, but their requirements remain in the solution's full acceptance contract.
+`partial_config` is required and contains a complete modified copy of the base profile, not a patch. The service validates it against the base profile's JSON Schema, rejecting unknown fields and invalid values. Partial validation may modify datasets, execution populations, acceptance criteria in scope, thresholds, and other settings exposed by the profile schema, except that `solution.allowed_repositories` cannot change. It does not modify the registered base profile, profile schema, or solution constitution. Partial results are diagnostic only, retain the base profile and complete modified configuration, and can never certify acceptance. Criteria outside the partial scope are not reported, but their requirements remain in the solution's full acceptance contract.
 
 The HTTP service is started with:
 
@@ -162,7 +164,7 @@ The HTTP service is started with:
 python validation_service.py port=<port> profile=default
 ```
 
-It exposes:
+The HTTP listener binds to `127.0.0.1` by default. It exposes:
 - `GET /profiles/{profile}/configuration` — returns `{"profile": "<registered profile name>", "schema": <JSON Schema>, "configuration": <complete current profile configuration>}` without exposing secrets.
 - `POST /validate` — accepts `{"repo": "<clonable link>", "commit": "<commit hash>", "solution_overrides": "<optional whitespace-separated arguments>"}` and performs full validation using the service's active registered profile.
 - `POST /validate_partial` — accepts the same fields plus required `"configuration": <complete modified copy>` and optional `"profile": "<registered base profile name>"`; if omitted, the active profile is used. It performs diagnostic partial validation.
@@ -195,7 +197,7 @@ Each metric has `computation_status: computed | failed_to_compute`. A computed m
 Criterion status is:
 - **accepted:** every criterion metric is accepted.
 - **valid:** every criterion metric is computed, but at least one is rejected.
-- **invalid:** at least one criterion metric failed to compute.
+- **invalid:** at least one criterion metric failed to compute, or AC1/AC2 quality alignment could not be computed as specified in Section 2.
 
 Only unchanged registered-profile full-validation results can certify acceptance.
 
@@ -214,6 +216,10 @@ Every execution creates a unique run ID and a new run directory. The directory c
 - Artifact locations.
 
 Later runs must never modify earlier terminal-run evidence. Errors after run creation must report the same run ID and `artifacts_location`. Run metadata and retained evidence must not expose secrets.
+
+This service establishes a trusted-repository boundary, not a sandbox. It is not a multi-tenant or untrusted-code execution service: solution code and dependency preparation execute with the validator host user's permissions, and operators must trust both the registered repositories and requesters. Candidate execution and dependency preparation inherit only `PATH`, `LANG`, `LC_ALL`, `LC_CTYPE`, and `TZ` when present. All other inherited variables, including credentials, application secrets, cache roots, and run roots, are excluded; validator-controlled negative-scenario variables are added explicitly. Local execution remains supported when the exact local repository is deliberately present in a test or registered profile allowlist.
+
+Credential redaction is recursive for retained mappings and applies to text in logs, validator diffs, errors, commands, and solution overrides. It covers sensitive mapping keys, `client_secret`, `token`, `password`, API keys and authorization assignments using `=` or `:` with optional whitespace, authorization/Bearer schemes, JSON-style credential fields, and URL user information.
 
 #### 5.2 Core components
 - **Validation orchestrator.** The shared entry-point coordinator. It resolves the requested validation scope, constructs the pipeline, invokes its filters in order, and returns the consumer's result. It contains no dataset, metric, or acceptance-criterion logic.

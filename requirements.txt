@@ -1,0 +1,5 @@
+PyYAML>=6.0
+jsonschema>=4.0
+requests>=2.31
+datasets>=2.18
+hydra-core>=1.3
