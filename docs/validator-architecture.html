@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Validator architecture — Message disentanglement</title>
+  <style>
+    :root {
+      --paper: #f5f1e9; --surface: #fffdf8; --ink: #172a32; --muted: #65757a;
+      --line: #d8d5cb; --coral: #c6553d; --coral-soft: #f6e3da;
+      --teal: #147461; --teal-soft: #dcefe7; --gold: #a76716; --gold-soft: #f6e9cf;
+      --blue: #396a7c; --blue-soft: #e0ecef; --code: #14242a; --code-text: #dce9e8;
+      --serif: Georgia, 'Times New Roman', serif;
+      --sans: 'Avenir Next', Avenir, 'Trebuchet MS', sans-serif;
+      --mono: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+      --shadow: 0 20px 55px rgba(26, 42, 46, .08);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font-family: var(--sans); line-height: 1.55; }
+    button { font: inherit; }
+    button:focus-visible { outline: 3px solid var(--blue); outline-offset: 4px; }
+    .shell { width: min(1280px, calc(100% - 48px)); margin: 0 auto; }
+    .topbar { min-height: 78px; display: flex; align-items: center; justify-content: space-between; gap: 24px; border-bottom: 1px solid var(--line); }
+    .brand, .tag { font-family: var(--mono); font-size: 12px; letter-spacing: .11em; text-transform: uppercase; }
+    .tag { color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 7px 12px; }
+    .hero { display: grid; grid-template-columns: 1.45fr .55fr; gap: 80px; align-items: end; padding: 72px 0 62px; animation: arrive .65s ease-out both; }
+    .eyebrow { margin: 0 0 17px; color: var(--coral); font-family: var(--mono); font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { margin: 0; font-family: var(--serif); font-size: clamp(54px, 6.4vw, 86px); font-weight: 400; line-height: 1; letter-spacing: -.045em; }
+    h1 em { color: var(--coral); font-weight: 400; }
+    .lede { max-width: 700px; margin: 26px 0 0; color: var(--muted); font-size: 19px; }
+    .hero-facts { display: grid; gap: 18px; padding-left: 28px; border-left: 1px solid var(--ink); }
+    .fact { display: grid; grid-template-columns: 58px 1fr; gap: 12px; align-items: baseline; }
+    .fact strong { font-family: var(--serif); font-size: 38px; font-weight: 400; }
+    .fact span { color: var(--muted); font-size: 14px; }
+
+    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 24px; box-shadow: var(--shadow); overflow: hidden; }
+    .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: 26px 30px; border-bottom: 1px solid var(--line); }
+    .panel-head h2 { margin: 4px 0 0; font-family: var(--serif); font-size: 31px; font-weight: 400; }
+    .kicker { color: var(--muted); font-family: var(--mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; }
+    .controls { display: flex; gap: 9px; flex-wrap: wrap; }
+    .control { min-height: 44px; padding: 9px 17px; border: 1px solid var(--line); border-radius: 99px; background: transparent; color: var(--ink); cursor: pointer; }
+    .control.primary { min-width: 100px; background: var(--ink); border-color: var(--ink); color: white; }
+    .control:disabled { opacity: .35; cursor: not-allowed; }
+    .progress { height: 3px; background: #ebe8df; }
+    .progress span { display: block; height: 100%; width: 16.66%; background: var(--coral); transition: width .4s ease; }
+    .workflow-scroll { overflow-x: auto; padding: 38px 30px 18px; }
+    .workflow { min-width: 1160px; display: grid; grid-template-columns: repeat(6, 165px); gap: 22px; }
+    .node { min-height: 160px; padding: 18px; text-align: left; border: 1px solid var(--line); border-radius: 17px; background: #faf8f3; color: var(--ink); cursor: pointer; transition: transform .3s, box-shadow .3s, border-color .3s, background .3s; }
+    .node:hover { transform: translateY(-3px); }
+    .node.active { transform: translateY(-5px); border-color: var(--coral); background: var(--coral-soft); box-shadow: 0 0 0 4px rgba(198,85,61,.10); }
+    .node.complete { border-color: #9db9b0; background: var(--teal-soft); }
+    .node .stage-number { display: block; margin-bottom: 20px; color: var(--muted); font-family: var(--mono); font-size: 11px; }
+    .node strong { display: block; font-size: 16px; line-height: 1.35; }
+    .node small { display: block; margin-top: 8px; color: var(--muted); line-height: 1.4; }
+    .step-detail { display: grid; grid-template-columns: 200px 1fr; gap: 26px; padding: 24px 30px 28px; border-top: 1px solid var(--line); background: #faf8f3; }
+    .step-detail strong { font-family: var(--serif); font-size: 22px; font-weight: 400; }
+    .step-detail p { margin: 0; color: var(--muted); }
+
+    .examples-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+    .example-card { min-width: 0; padding: 22px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
+    .example-head { display: flex; justify-content: space-between; align-items: start; gap: 12px; margin-bottom: 18px; }
+    .example-head h3 { margin: 0; font-family: var(--serif); font-size: 25px; font-weight: 400; }
+    .example-head p { margin: 5px 0 0; color: var(--muted); font-family: var(--mono); font-size: 10px; text-transform: uppercase; }
+    .reveal { min-width: 82px; min-height: 44px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 99px; background: transparent; color: var(--ink); cursor: pointer; font-family: var(--mono); font-size: 10px; }
+    .example-messages { display: grid; gap: 9px; }
+    .example-message { display: grid; grid-template-columns: 20px 28px 1fr; gap: 8px; align-items: start; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #faf8f3; transition: border-color .25s, background .25s; }
+    .order { color: var(--muted); font-family: var(--mono); font-size: 10px; padding-top: 3px; }
+    .mini-person { display: inline-flex; align-items: center; justify-content: center; width: 27px; height: 27px; border-radius: 50%; background: var(--blue-soft); color: var(--blue); font-family: var(--mono); font-size: 9px; font-weight: 700; }
+    .example-message p { margin: 1px 0 0; font-size: 13px; line-height: 1.4; }
+    .truth-tag { display: none; margin-top: 5px; font-family: var(--mono); font-size: 9px; text-transform: uppercase; }
+    .example-card.revealed .truth-tag { display: block; }
+    .example-card.revealed .example-message[data-conversation="a"] { border-color: #8bc2ae; background: var(--teal-soft); }
+    .example-card.revealed .example-message[data-conversation="a"] .truth-tag { color: var(--teal); }
+    .example-card.revealed .example-message[data-conversation="b"] { border-color: #dfa794; background: var(--coral-soft); }
+    .example-card.revealed .example-message[data-conversation="b"] .truth-tag { color: var(--coral); }
+    .example-card.revealed .example-message[data-conversation="c"] { border-color: #9dbbc7; background: var(--blue-soft); }
+    .example-card.revealed .example-message[data-conversation="c"] .truth-tag { color: var(--blue); }
+    .examples-note { margin: 18px 0 0; color: var(--muted); font-size: 14px; }
+
+    .section { margin: 70px 0; }
+    .section-heading { display: grid; grid-template-columns: .72fr 1.28fr; gap: 60px; margin-bottom: 28px; }
+    .section-heading h2 { margin: 0; font-family: var(--serif); font-size: 44px; font-weight: 400; line-height: 1.1; }
+    .section-heading p { margin: 5px 0 0; color: var(--muted); }
+    .entry-points { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 18px; margin-bottom: 24px; }
+    .entry { padding: 24px; border: 1px solid var(--line); border-radius: 17px; background: var(--surface); }
+    .entry strong { display: block; margin-bottom: 8px; font-family: var(--mono); font-size: 13px; }
+    .entry p { margin: 0; color: var(--muted); font-size: 14px; }
+    .architecture { padding: 30px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); overflow-x: auto; }
+    .arch-flow { min-width: 1040px; display: grid; grid-template-columns: repeat(5, 170px); gap: 34px; align-items: center; }
+    .arch-node { position: relative; padding: 20px; border-radius: 15px; border: 1px solid var(--line); background: #faf8f3; }
+    .arch-node:not(:last-child)::after { content: '→'; position: absolute; right: -29px; top: 38%; color: var(--muted); font-family: var(--serif); font-size: 28px; }
+    .arch-node .type { color: var(--coral); font-family: var(--mono); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
+    .arch-node h3 { margin: 9px 0; font-size: 16px; }
+    .arch-node p { margin: 0; color: var(--muted); font-size: 13px; }
+    .truth-lane { min-width: 1040px; margin: 26px 0 0; padding: 15px 20px; border: 1px dashed #cfaa69; border-radius: 12px; background: var(--gold-soft); color: var(--gold); font-family: var(--mono); font-size: 12px; text-align: center; }
+
+    .split { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+    .info-panel { padding: 28px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
+    .info-panel h3 { margin: 0 0 16px; font-family: var(--serif); font-size: 29px; font-weight: 400; }
+    .info-panel ul { margin: 0; padding-left: 21px; color: var(--muted); }
+    .info-panel li + li { margin-top: 10px; }
+    .info-panel strong { color: var(--ink); }
+    .code-card { margin-top: 22px; background: var(--code); color: var(--code-text); border-radius: 18px; overflow: hidden; border: 1px solid #263b42; }
+    .code-head { min-height: 54px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 16px 10px 20px; border-bottom: 1px solid #30464d; }
+    .code-title { color: #a8bcbd; font-family: var(--mono); font-size: 11px; letter-spacing: .07em; text-transform: uppercase; }
+    .copy { min-width: 66px; min-height: 36px; border: 1px solid #40565d; border-radius: 8px; background: transparent; color: #c7d7d6; font-family: var(--mono); font-size: 11px; cursor: pointer; }
+    pre { margin: 0; padding: 23px; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 13px; line-height: 1.75; }
+
+    .run-layout { display: grid; grid-template-columns: .8fr 1.2fr; gap: 24px; }
+    .verdict { padding: 30px; border-radius: 20px; background: var(--ink); color: white; }
+    .verdict .kicker { color: #b6c6c8; }
+    .verdict h3 { margin: 12px 0; font-family: var(--serif); font-size: 54px; font-weight: 400; }
+    .verdict p { color: #c5d2d3; }
+    .criteria { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .criterion { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 19px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+    .criterion strong { font-family: var(--mono); font-size: 12px; }
+    .criterion span { color: var(--muted); font-size: 13px; }
+    .status { padding: 4px 9px; border-radius: 99px; font-family: var(--mono); font-size: 11px !important; }
+    .accepted { background: var(--teal-soft); color: var(--teal) !important; }
+    .valid { background: var(--gold-soft); color: var(--gold) !important; }
+    .run-id { margin-top: 20px; padding: 20px 24px; border: 1px solid var(--line); border-radius: 15px; background: var(--surface); font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+    footer { border-top: 1px solid var(--line); padding: 25px 0 36px; display: flex; justify-content: space-between; gap: 20px; color: var(--muted); font-size: 13px; }
+
+    @keyframes arrive { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+    @media (max-width: 920px) {
+      .hero { grid-template-columns: 1fr; gap: 36px; }
+      .hero-facts { grid-template-columns: repeat(3, 1fr); padding: 24px 0 0; border-left: 0; border-top: 1px solid var(--ink); }
+      .fact { grid-template-columns: 1fr; gap: 2px; }
+      .section-heading { grid-template-columns: 1fr; gap: 12px; }
+      .entry-points { grid-template-columns: 1fr; }
+      .examples-grid { grid-template-columns: 1fr; }
+      .run-layout { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 650px) {
+      .shell { width: calc(100% - 28px); }
+      .brand { max-width: 220px; }
+      h1 { font-size: 52px; }
+      .hero { padding-top: 48px; }
+      .hero-facts { grid-template-columns: 1fr; }
+      .fact { grid-template-columns: 48px 1fr; }
+      .panel-head { align-items: flex-start; flex-direction: column; padding: 22px; }
+      .workflow-scroll { padding-left: 22px; padding-right: 22px; }
+      .step-detail { grid-template-columns: 1fr; gap: 8px; padding: 22px; }
+      .split { grid-template-columns: 1fr; }
+      .criteria { grid-template-columns: 1fr; }
+      footer { flex-direction: column; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="shell topbar"><div class="brand">Message disentanglement / validation 01</div><div class="tag">Architecture + workflow</div></header>
+  <main class="shell">
+    <section class="hero" aria-labelledby="page-title">
+      <div><p class="eyebrow">One engine, explicit evidence</p><h1 id="page-title">A commit goes in.<br><em>Evidence</em> comes out.</h1><p class="lede">The validator resolves a registered profile, reuses an exact cached dataset, executes an allowlisted solution revision, and turns predictions into metric-level acceptance evidence.</p></div>
+      <aside class="hero-facts"><div class="fact"><strong>6</strong><span>workflow stages</span></div><div class="fact"><strong>10</strong><span>validation metrics</span></div><div class="fact"><strong>1</strong><span>immutable directory per run</span></div></aside>
+    </section>
+
+    <section class="panel" aria-labelledby="workflow-title">
+      <div class="panel-head"><div><div class="kicker" id="stage-kicker">Stage 1 of 6 · Request</div><h2 id="workflow-title">Follow one validation run.</h2></div><div class="controls"><button class="control" id="previous" disabled>Back</button><button class="control primary" id="play" aria-pressed="false">Play</button><button class="control" id="next">Next</button></div></div>
+      <div class="progress" aria-hidden="true"><span id="progress-bar"></span></div>
+      <div class="workflow-scroll"><div class="workflow">
+        <button class="node active" data-stage="1"><span class="stage-number">01 / PROFILE</span><strong>Resolve the request</strong><small>Registered full or modified partial configuration</small></button>
+        <button class="node" data-stage="2"><span class="stage-number">02 / DATA</span><strong>Load cached threads</strong><small>Verify SHA-256 and select the population</small></button>
+        <button class="node" data-stage="3"><span class="stage-number">03 / EXECUTE</span><strong>Run the exact commit</strong><small>Allowlisted repository and minimal environment</small></button>
+        <button class="node" data-stage="4"><span class="stage-number">04 / ALIGN</span><strong>Parse and compare</strong><small>Stable positions, never content-based matching</small></button>
+        <button class="node" data-stage="5"><span class="stage-number">05 / EVALUATE</span><strong>Compute the verdict</strong><small>VM1–VM10 and AC1–AC6</small></button>
+        <button class="node" data-stage="6"><span class="stage-number">06 / PERSIST</span><strong>Return with evidence</strong><small>Redacted artifacts and immutable run record</small></button>
+      </div></div>
+      <div class="step-detail" aria-live="polite"><strong id="stage-title">Start with a named contract.</strong><p id="stage-description">Full validation uses a registered profile unchanged. Partial validation requires a complete schema-valid copy and never changes the trusted-repository allowlist.</p></div>
+    </section>
+
+    <section class="section" aria-labelledby="examples-title">
+      <div class="section-heading"><h2 id="examples-title">Three threads.<br>Hidden boundaries.</h2><p>Each card shows label-free solution input: message order, text, and shared person IDs. Reveal the ground truth to see which messages the validator compares with the prediction.</p></div>
+      <div class="examples-grid">
+        <article class="example-card" data-example>
+          <div class="example-head"><div><h3>Rooms and BBS</h3><p>2 conversations · 6 messages</p></div><button class="reveal" aria-pressed="false">Reveal truth</button></div>
+          <div class="example-messages">
+            <div class="example-message" data-conversation="a"><span class="order">1</span><span class="mini-person">A</span><div><p>Hello, May I help you?</p><span class="truth-tag">Conversation A · rooms</span></div></div>
+            <div class="example-message" data-conversation="b"><span class="order">2</span><span class="mini-person">A</span><div><p>Do you know what the BBS is?</p><span class="truth-tag">Conversation B · BBS</span></div></div>
+            <div class="example-message" data-conversation="a"><span class="order">3</span><span class="mini-person">B</span><div><p>Yes, we’re interested in seeing rooms.</p><span class="truth-tag">Conversation A · rooms</span></div></div>
+            <div class="example-message" data-conversation="b"><span class="order">4</span><span class="mini-person">B</span><div><p>Sure.</p><span class="truth-tag">Conversation B · BBS</span></div></div>
+            <div class="example-message" data-conversation="a"><span class="order">5</span><span class="mini-person">A</span><div><p>The rooms are forty dollars a week.</p><span class="truth-tag">Conversation A · rooms</span></div></div>
+            <div class="example-message" data-conversation="b"><span class="order">6</span><span class="mini-person">A</span><div><p>BBS means Bulletin Board Service.</p><span class="truth-tag">Conversation B · BBS</span></div></div>
+          </div>
+        </article>
+        <article class="example-card" data-example>
+          <div class="example-head"><div><h3>Lunch, meeting, movie</h3><p>3 conversations · 9 messages</p></div><button class="reveal" aria-pressed="false">Reveal truth</button></div>
+          <div class="example-messages">
+            <div class="example-message" data-conversation="a"><span class="order">1</span><span class="mini-person">A</span><div><p>Do you want to get lunch?</p><span class="truth-tag">Conversation A · lunch</span></div></div>
+            <div class="example-message" data-conversation="b"><span class="order">2</span><span class="mini-person">A</span><div><p>Can we move the meeting?</p><span class="truth-tag">Conversation B · meeting</span></div></div>
+            <div class="example-message" data-conversation="a"><span class="order">3</span><span class="mini-person">B</span><div><p>Sure, noon works.</p><span class="truth-tag">Conversation A · lunch</span></div></div>
+            <div class="example-message" data-conversation="c"><span class="order">4</span><span class="mini-person">A</span><div><p>What movie starts at eight?</p><span class="truth-tag">Conversation C · movie</span></div></div>
+            <div class="example-message" data-conversation="b"><span class="order">5</span><span class="mini-person">B</span><div><p>Two is better for me.</p><span class="truth-tag">Conversation B · meeting</span></div></div>
+            <div class="example-message" data-conversation="c"><span class="order">6</span><span class="mini-person">B</span><div><p>The new sci-fi film.</p><span class="truth-tag">Conversation C · movie</span></div></div>
+            <div class="example-message" data-conversation="a"><span class="order">7</span><span class="mini-person">A</span><div><p>Let’s get noodles.</p><span class="truth-tag">Conversation A · lunch</span></div></div>
+            <div class="example-message" data-conversation="b"><span class="order">8</span><span class="mini-person">A</span><div><p>The meeting is now at two.</p><span class="truth-tag">Conversation B · meeting</span></div></div>
+            <div class="example-message" data-conversation="c"><span class="order">9</span><span class="mini-person">A</span><div><p>I’ll buy tickets.</p><span class="truth-tag">Conversation C · movie</span></div></div>
+          </div>
+        </article>
+        <article class="example-card" data-example>
+          <div class="example-head"><div><h3>Short and ambiguous</h3><p>2 conversations · 6 messages</p></div><button class="reveal" aria-pressed="false">Reveal truth</button></div>
+          <div class="example-messages">
+            <div class="example-message" data-conversation="a"><span class="order">1</span><span class="mini-person">A</span><div><p>Are you free tomorrow?</p><span class="truth-tag">Conversation A · plans</span></div></div>
+            <div class="example-message" data-conversation="b"><span class="order">2</span><span class="mini-person">A</span><div><p>Did you finish the report?</p><span class="truth-tag">Conversation B · report</span></div></div>
+            <div class="example-message" data-conversation="a"><span class="order">3</span><span class="mini-person">B</span><div><p>Yes, after lunch.</p><span class="truth-tag">Conversation A · plans</span></div></div>
+            <div class="example-message" data-conversation="b"><span class="order">4</span><span class="mini-person">B</span><div><p>Almost done.</p><span class="truth-tag">Conversation B · report</span></div></div>
+            <div class="example-message" data-conversation="a"><span class="order">5</span><span class="mini-person">A</span><div><p>Great, see you at one.</p><span class="truth-tag">Conversation A · plans</span></div></div>
+            <div class="example-message" data-conversation="b"><span class="order">6</span><span class="mini-person">A</span><div><p>Send it tonight.</p><span class="truth-tag">Conversation B · report</span></div></div>
+          </div>
+        </article>
+      </div>
+      <p class="examples-note">The solution sees only the ordered messages and person IDs. The colored conversation labels are retained by the validator and appear here only after you reveal them.</p>
+    </section>
+
+    <section class="section" aria-labelledby="architecture-title">
+      <div class="section-heading"><h2 id="architecture-title">Three doors.<br>One pipeline.</h2><p>Full CLI, partial CLI, and the loopback HTTP service delegate to the same orchestrator. Filters communicate through explicit, unidirectional pipes.</p></div>
+      <div class="entry-points">
+        <article class="entry"><strong>validation_cli.py</strong><p>Full validation with an unchanged registered profile and an exact solution commit.</p></article>
+        <article class="entry"><strong>validation_cli_partial.py</strong><p>Diagnostic execution using a complete modified profile supplied through <code>partial_config</code>.</p></article>
+        <article class="entry"><strong>validation_service.py</strong><p>Profile configuration, full validation, and partial validation over HTTP on loopback.</p></article>
+      </div>
+      <div class="architecture" aria-label="Pipeline architecture">
+        <div class="arch-flow">
+          <article class="arch-node"><span class="type">Producer</span><h3>Profile + run</h3><p>Validate configuration, create run ID, initialize run.json.</p></article>
+          <article class="arch-node"><span class="type">Transformer</span><h3>Dataset preparation</h3><p>Cache, population selection, and label separation.</p></article>
+          <article class="arch-node"><span class="type">Transformer</span><h3>Solution execution</h3><p>Exact checkout, invocation, prediction parsing, cleanup.</p></article>
+          <article class="arch-node"><span class="type">Transformer</span><h3>Evaluation</h3><p>Metric values, thresholds, errors, criterion statuses.</p></article>
+          <article class="arch-node"><span class="type">Consumer</span><h3>Evidence + response</h3><p>run.json, result.json, artifacts, CLI or HTTP output.</p></article>
+        </div>
+        <div class="truth-lane">GROUND-TRUTH PIPE: dataset preparation → evaluation · bypasses the solution</div>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="execution-title">
+      <div class="section-heading"><h2 id="execution-title">What Stage 3<br>actually runs.</h2><p>The validator checks out the verified solution commit, writes a label-free working input, and invokes the solution’s root entry point. Input and output paths belong to the validator—not to the solution.</p></div>
+      <div class="split">
+        <article class="info-panel"><h3>Before the command</h3><ul><li>Repository matches the trusted allowlist.</li><li>Requested and verified commits match exactly.</li><li>The working directory has a unique execution UUID.</li><li>Working input contains no <code>source_conversation_id</code>.</li><li>The candidate receives only a minimal system environment.</li></ul></article>
+        <article class="info-panel"><h3>After the command</h3><ul><li>Exit code <code>0</code> and a prediction file are required.</li><li>Predictions are parsed while exact raw text is available.</li><li>Redacted input and prediction copies enter run evidence.</li><li>The UUID work directory is removed on every terminal path.</li><li>This captured run completed successfully.</li></ul></article>
+      </div>
+      <div class="code-card"><div class="code-head"><span class="code-title">Captured solution invocation · run 20261218T164749…</span><button class="copy" data-copy="solution-execution">Copy</button></div><pre id="solution-execution">python3 disentangle.py input_jsonl=/home/tony/reps/github/anton-pershin/message-disentaglement-validation/.validation-work/6d6d41f4ffb64ab78605bd28aaa8c0dc/input.jsonl output_json=/home/tony/reps/github/anton-pershin/message-disentaglement-validation/.validation-work/6d6d41f4ffb64ab78605bd28aaa8c0dc/predictions.jsonl</pre></div>
+      <p class="examples-note"><strong>Verified commit:</strong> <code>e7120623feb626996c8af2a8b3cb5f81b05ec716</code> · <strong>Return code:</strong> <code>0</code> · No additional <code>solution_overrides</code> were supplied. The raw UUID directory shown above was deleted after parsing.</p>
+    </section>
+
+    <section class="section" aria-labelledby="cache-title">
+      <div class="section-heading"><h2 id="cache-title">Reuse the data.<br>Limit the run.</h2><p>Cache identity and execution population are separate. Selecting a smaller diagnostic run never changes or regenerates the complete cached dataset.</p></div>
+      <div class="split">
+        <article class="info-panel"><h3>Immutable cache key</h3><ul><li><strong>Source:</strong> dataset name, revision, and split.</li><li><strong>Generator:</strong> repository and exact revision.</li><li><strong>Generation:</strong> complete resolved configuration.</li><li><strong>Integrity:</strong> expected SHA-256 verified on generation and reuse.</li><li><strong>Miss only:</strong> a cold cache generates once; a warm cache reuses bytes.</li></ul></article>
+        <article class="info-panel"><h3>Execution population</h3><ul><li><strong>all:</strong> every cached thread; no extra fields.</li><li><strong>first_n:</strong> deterministic prefix with explicit <code>thread_count</code>.</li><li><strong>sample:</strong> seeded subset with <code>thread_count</code> and <code>random_seed</code>.</li><li><strong>Strict schema:</strong> unknown fields, invalid counts, and non-finite values are rejected.</li><li><strong>Full profile:</strong> all 1,417 registered threads.</li></ul></article>
+      </div>
+      <div class="code-card"><div class="code-head"><span class="code-title">Partial configuration example</span><button class="copy" data-copy="population">Copy</button></div><pre id="population">execution_population:
+  mode: first_n
+  thread_count: 100</pre></div>
+    </section>
+
+    <section class="section" aria-labelledby="security-title">
+      <div class="section-heading"><h2 id="security-title">A clear trust boundary.</h2><p>The implementation executes trusted project code; it does not claim to be a general sandbox. Protection comes from explicit repository scope, minimal inheritance, and disciplined evidence handling.</p></div>
+      <div class="split">
+        <article class="info-panel"><h3>Execution controls</h3><ul><li>Only <strong>allowlisted trusted repositories</strong> are cloned.</li><li>Partial validation cannot change the repository allowlist.</li><li>Requested and verified commits must match exactly.</li><li>Candidate and dependency processes inherit only a minimal system environment.</li><li>Validator-owned input/output overrides, including Hydra deletion forms, are rejected.</li></ul></article>
+        <article class="info-panel"><h3>Evidence controls</h3><ul><li>HTTP binds to <strong>127.0.0.1</strong> by default.</li><li>Secrets are redacted in logs, metadata, and retained JSONL.</li><li>Raw working input and predictions are used only during execution.</li><li>Each UUID work directory is removed on every terminal path.</li><li>Terminal run evidence cannot be changed by later runs.</li></ul></article>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="interfaces-title">
+      <div class="section-heading"><h2 id="interfaces-title">Exact entry points.</h2><p>Both commands write the complete response to <code>output_json</code>. The solution implementation revision is selected by <code>repo</code> and <code>commit</code>.</p></div>
+      <div class="code-card"><div class="code-head"><span class="code-title">Full validation</span><button class="copy" data-copy="full-command">Copy</button></div><pre id="full-command">python validation_cli.py repo=&lt;clonable-solution-repo&gt; commit=&lt;commit-hash&gt; output_json=&lt;output-path&gt; solution_overrides="" profile=default</pre></div>
+      <div class="code-card"><div class="code-head"><span class="code-title">Partial validation</span><button class="copy" data-copy="partial-command">Copy</button></div><pre id="partial-command">python validation_cli_partial.py repo=&lt;clonable-solution-repo&gt; commit=&lt;commit-hash&gt; output_json=&lt;output-path&gt; solution_overrides="" profile=default partial_config=&lt;complete-modified-profile-path&gt;</pre></div>
+    </section>
+
+    <section class="section" aria-labelledby="evidence-title">
+      <div class="section-heading"><h2 id="evidence-title">A verdict with its receipts.</h2><p>The baseline full run completed with every metric computed and no invalid criterion. Its quality targets remain unmet by design.</p></div>
+      <div class="run-layout">
+        <article class="verdict"><div class="kicker">Latest full run / default</div><h3>Valid</h3><p>1,417 threads<br>44,678 messages<br>VM8: 0.5725<br>VM9: 0.0</p></article>
+        <div class="criteria">
+          <div class="criterion"><div><strong>AC1</strong><br><span>Valid predictions</span></div><span class="status accepted">accepted</span></div>
+          <div class="criterion"><div><strong>AC2</strong><br><span>Complete coverage</span></div><span class="status accepted">accepted</span></div>
+          <div class="criterion"><div><strong>AC3</strong><br><span>Dataset execution</span></div><span class="status accepted">accepted</span></div>
+          <div class="criterion"><div><strong>AC4</strong><br><span>Pairwise quality</span></div><span class="status valid">valid</span></div>
+          <div class="criterion"><div><strong>AC5</strong><br><span>Exact recovery</span></div><span class="status valid">valid</span></div>
+          <div class="criterion"><div><strong>AC6</strong><br><span>Failure reporting</span></div><span class="status accepted">accepted</span></div>
+        </div>
+      </div>
+      <div class="run-id"><span class="kicker">Run ID</span><br>20261218T164749280687Z_9be0c7e66c814843bc6ceb9121010b16</div>
+    </section>
+  </main>
+  <footer class="shell"><span>PR: Implemented 01 · Validation service</span><span>82 tests + 73 subtests · independent review passed</span></footer>
+
+  <script>
+    const stages = [
+      { kicker: 'Stage 1 of 6 · Request', title: 'Start with a named contract.', description: 'Full validation uses a registered profile unchanged. Partial validation requires a complete schema-valid copy and never changes the trusted-repository allowlist.' },
+      { kicker: 'Stage 2 of 6 · Data', title: 'Verify once, reuse often.', description: 'The cache is keyed by source, generator revision, generation configuration, and expected SHA-256. Population selection happens after the complete dataset is loaded.' },
+      { kicker: 'Stage 3 of 6 · Execute', title: 'Give the solution only label-free input.', description: 'The runner verifies the exact commit, protects validator-owned arguments, invokes disentangle.py with a minimal environment, and parses raw predictions before cleanup.' },
+      { kicker: 'Stage 4 of 6 · Align', title: 'Align by position, not content.', description: 'Prediction threads and messages must match input positions exactly. Duplicate-content threads remain valid; reordered or malformed output becomes structured metric evidence.' },
+      { kicker: 'Stage 5 of 6 · Evaluate', title: 'Separate measurement from acceptance.', description: 'VM1–VM10 describe persistence, coverage, execution, pairwise quality, exact recovery, and failure reporting. AC1–AC6 apply the active profile thresholds.' },
+      { kicker: 'Stage 6 of 6 · Persist', title: 'Keep evidence, remove raw secrets.', description: 'The consumer writes redacted run.json and result.json, retains metric artifacts, removes raw work directories, and returns run_id plus artifacts_location.' }
+    ];
+    let currentStage = 1;
+    let timer = null;
+    const playButton = document.getElementById('play');
+    const previousButton = document.getElementById('previous');
+    const nextButton = document.getElementById('next');
+    const nodes = Array.from(document.querySelectorAll('.node'));
+
+    function renderStage(stage) {
+      currentStage = Math.max(1, Math.min(6, stage));
+      const content = stages[currentStage - 1];
+      document.getElementById('stage-kicker').textContent = content.kicker;
+      document.getElementById('stage-title').textContent = content.title;
+      document.getElementById('stage-description').textContent = content.description;
+      document.getElementById('progress-bar').style.width = `${currentStage * (100 / 6)}%`;
+      nodes.forEach((node) => {
+        const number = Number(node.dataset.stage);
+        node.classList.toggle('active', number === currentStage);
+        node.classList.toggle('complete', number < currentStage);
+        node.setAttribute('aria-pressed', number === currentStage ? 'true' : 'false');
+      });
+      previousButton.disabled = currentStage === 1;
+      nextButton.disabled = currentStage === 6;
+    }
+    function stopPlayback() {
+      if (timer !== null) window.clearInterval(timer);
+      timer = null;
+      playButton.textContent = 'Play';
+      playButton.setAttribute('aria-pressed', 'false');
+    }
+    function startPlayback() {
+      if (currentStage === 6) renderStage(1);
+      playButton.textContent = 'Pause';
+      playButton.setAttribute('aria-pressed', 'true');
+      timer = window.setInterval(() => {
+        if (currentStage === 6) { stopPlayback(); return; }
+        renderStage(currentStage + 1);
+        if (currentStage === 6) stopPlayback();
+      }, 2400);
+    }
+    playButton.addEventListener('click', () => timer === null ? startPlayback() : stopPlayback());
+    previousButton.addEventListener('click', () => { stopPlayback(); renderStage(currentStage - 1); });
+    nextButton.addEventListener('click', () => { stopPlayback(); renderStage(currentStage + 1); });
+    nodes.forEach((node) => node.addEventListener('click', () => { stopPlayback(); renderStage(Number(node.dataset.stage)); }));
+    document.querySelectorAll('[data-example]').forEach((card) => {
+      const button = card.querySelector('.reveal');
+      button.addEventListener('click', () => {
+        const revealed = card.classList.toggle('revealed');
+        button.textContent = revealed ? 'Hide truth' : 'Reveal truth';
+        button.setAttribute('aria-pressed', revealed ? 'true' : 'false');
+      });
+    });
+    document.querySelectorAll('.copy').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const text = document.getElementById(button.dataset.copy).textContent;
+        try { await navigator.clipboard.writeText(text); button.textContent = 'Copied'; }
+        catch (error) {
+          const range = document.createRange();
+          range.selectNodeContents(document.getElementById(button.dataset.copy));
+          const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+          button.textContent = 'Selected';
+        }
+        window.setTimeout(() => { button.textContent = 'Copy'; }, 1600);
+      });
+    });
+  </script>
+</body>
+</html>
